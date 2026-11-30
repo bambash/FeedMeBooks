@@ -23,6 +23,12 @@ private const val TERMINATORS = ".!?…"
 private const val CLOSERS = "\"'”’)]"
 private const val OPENERS = "\"'“‘(["
 
+/** Titles written with a full stop that belong to the name after them ("Mr. Darcy"), compared in lowercase. */
+private val TITLES = setOf(
+    "mr", "mrs", "ms", "messrs", "mme", "mlle", "dr", "prof", "st", "mt",
+    "capt", "col", "gen", "lt", "sgt", "rev", "hon",
+)
+
 object Normalize {
     private val WHITESPACE = Regex("\\s+")
     private val WORD = Regex("[\\p{L}\\p{N}]+(?:['’][\\p{L}\\p{N}]+)*")
@@ -111,8 +117,17 @@ class BookText private constructor(
         if (j < 0 || text[j] !in TERMINATORS) return false
         // ". . ." mid-sentence ellipsis: the dot before is part of it, not an ending.
         if (text[j] == '.' && j >= 2 && text[j - 1] == ' ' && text[j - 2] == '.') return false
+        // "Mr. Darcy": the full stop abbreviates the title and the name is still to come.
+        if (text[j] == '.' && j == i - 1 && isTitle(j)) return false
         val next = text[i + 1]
         return next.isUpperCase() || next in OPENERS
+    }
+
+    /** True if the word ending at [end] is a capitalised title such as "Mr" or "Dr". */
+    private fun isTitle(end: Int): Boolean {
+        var start = end
+        while (start > 0 && text[start - 1].isLetterOrDigit()) start--
+        return start < end && text[start].isUpperCase() && text.substring(start, end).lowercase() in TITLES
     }
 
     fun sectionStart(sectionIndex: Int): Int = sectionStarts[sectionIndex]

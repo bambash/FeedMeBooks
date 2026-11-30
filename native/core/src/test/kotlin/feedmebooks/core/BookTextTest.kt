@@ -105,4 +105,28 @@ class BookTextTest {
         assertEquals("It ended…", sentence("ended"))
         assertEquals("Unite them.", sentence("Unite"))
     }
+
+    @Test
+    fun `a title before a name does not end the sentence`() {
+        val text = BookText.build(
+            listOf(
+                Section(
+                    "ch.xhtml",
+                    listOf(
+                        "Mr. Bennet was among the earliest of those who waited on Mr. Bingley. He had always intended to visit him.",
+                        "She asked Dr. Lydgate about St. Botolph's. \"Thanks, hon. Now go,\" said Mrs. Vincy on the 1st. Then it rained.",
+                    ),
+                ),
+            ),
+        )
+        fun sentence(of: String) = text.sentenceAt(text.text.indexOf(of)).let { text.text.substring(it.first, it.last + 1) }
+        assertEquals("Mr. Bennet was among the earliest of those who waited on Mr. Bingley.", sentence("Mr. Bennet"))
+        assertEquals("Mr. Bennet was among the earliest of those who waited on Mr. Bingley.", sentence("Bingley"))
+        assertEquals("He had always intended to visit him.", sentence("He had"))
+        assertEquals("She asked Dr. Lydgate about St. Botolph's.", sentence("Lydgate"))
+        // The same letters as an ordinary word, or as the end of a longer one, still end a sentence.
+        assertEquals("\"Thanks, hon.", sentence("Thanks"))
+        assertEquals("Now go,\" said Mrs. Vincy on the 1st.", sentence("Vincy"))
+        assertEquals("Then it rained.", sentence("rained"))
+    }
 }

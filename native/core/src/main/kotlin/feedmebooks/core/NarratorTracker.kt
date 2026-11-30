@@ -20,12 +20,17 @@ class NarratorTracker(private val config: TrackerConfig = TrackerConfig()) {
     var fix: TextTarget? = null
         private set
 
-    /** After a probe that threw, don't try again before this playhead time. */
-    private var retryAt: Long? = null
+    /** Playhead time of a probe that threw; no new probe until the audio has moved on from it. */
+    private var failedAt: Long? = null
 
     /** Should the caller run a probe at [audioMs] before trusting [estimate]? */
     fun needsProbe(audioMs: Long): Boolean {
-        retryAt?.let { if (audioMs < it) return false else retryAt = null }
+        failedAt?.let {
+            // Still on the stretch that just failed: wait. Anywhere else (played past it, or a
+            // seek in either direction) is different audio, so the hold no longer applies.
+            if (audioMs >= it - config.rewindToleranceMs && audioMs < it + config.retryIntervalMs) return false
+            failedAt = null
+        }
         val f = fix ?: return true
         if (audioMs < f.audioMs - config.rewindToleranceMs) return true
         val age = audioMs - f.audioMs
@@ -35,18 +40,18 @@ class NarratorTracker(private val config: TrackerConfig = TrackerConfig()) {
     /** Records the result of a probe. */
     fun fixed(target: TextTarget) {
         fix = target
-        retryAt = null
+        failedAt = null
     }
 
     /** Records a probe that failed outright (decode or recognition error), so retries are spaced out. */
     fun failed(audioMs: Long) {
-        retryAt = audioMs + config.retryIntervalMs
+        failedAt = audioMs
     }
 
     /** Forget the fix, e.g. after a seek, so the next tick probes. */
     fun reset() {
         fix = null
-        retryAt = null
+        failedAt = null
     }
 
     /** The narrator's text position at [audioMs], or null before the first probe. */

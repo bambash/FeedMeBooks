@@ -36,8 +36,9 @@ class AudioTimeline(durationsMs: List<Long>) {
         require(durationsMs.isNotEmpty()) { "no tracks" }
         val t = globalMs.coerceIn(0, totalMs)
         var track = durationsMs.indices.last { starts[it] <= t && (durationsMs[it] > 0 || it == durationsMs.lastIndex) }
-        // Past the end of the last track: clamp to its end.
-        if (t >= totalMs) track = durationsMs.indices.last { durationsMs[it] > 0 }
+        // Past the end of the last track: clamp to its end. When no file reported a duration
+        // there is nothing to clamp to, and the only position is the start of the first file.
+        if (t >= totalMs) track = durationsMs.indices.lastOrNull { durationsMs[it] > 0 } ?: 0
         return TrackPosition(track, t - starts[track])
     }
 
@@ -58,11 +59,19 @@ class AudioTimeline(durationsMs: List<Long>) {
  * "01 - Intro" before "02 - Chapter One". Case-insensitive.
  */
 object NaturalOrder : Comparator<String> {
-    private val CHUNK = Regex("\\d+|\\D+")
+    // Any script's decimal digits, the same set isDigit() tests for below: a number written in
+    // full-width or Arabic-Indic digits is still a number.
+    private val CHUNK = Regex("\\p{Nd}+|\\P{Nd}+")
+
+    /** The name in runs of digits (rewritten as 0–9, so they compare by value) and runs of everything else. */
+    private fun chunks(name: String): List<String> = CHUNK.findAll(name.lowercase()).map { m ->
+        val chunk = m.value
+        if (chunk[0].isDigit()) String(CharArray(chunk.length) { '0' + Character.digit(chunk[it], 10) }) else chunk
+    }.toList()
 
     override fun compare(a: String, b: String): Int {
-        val x = CHUNK.findAll(a.lowercase()).map { it.value }.toList()
-        val y = CHUNK.findAll(b.lowercase()).map { it.value }.toList()
+        val x = chunks(a)
+        val y = chunks(b)
         for (i in 0 until minOf(x.size, y.size)) {
             val p = x[i]
             val q = y[i]
