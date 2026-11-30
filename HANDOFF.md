@@ -1,15 +1,16 @@
-# HANDOFF — FeedMeBooks (written 2026-11-30 15:12 UTC, bugfix pass over the native app)
+# HANDOFF — FeedMeBooks (written 2026-11-30 17:54 UTC, bugfix pass over the native app, PR to main)
 
 Committed checkpoint for the next session. Read the project's instruction files first; this file holds only what the repo and git history cannot tell you.
 
 ## Where things are
-- `main` = 0092c02 (PR #30, session-handoff hooks). Working branch = `ccr-f580b86f-eb39lw`: five fix commits on top of main (09ce5d8..d1fd1c6), pushed, not a PR. No open PRs, no worktrees, no open spec changes.
+- When this was written, `main` = 0092c02 (PR #30) and the working branch `ccr-f580b86f-eb39lw` held five fix commits on top of it (09ce5d8..d1fd1c6). A pull request from that branch to `main` was being opened, and the user had said to merge it once its checks pass. `git merge-base --is-ancestor d1fd1c6 origin/main` succeeds if it merged; if it fails, look for the open PR with `gh api "repos/bambash/FeedMeBooks/pulls?state=open"`.
+- No worktrees, no open spec changes.
 - Native APK workflow run 46446358845 is green on d1fd1c6 (core tests, then the release APK). Its artifact `feedmebooks-poc-d1fd1c6` is the build with every fix in it.
 - Nothing from this session has run on a phone. The `:core` fixes have regression tests; the `:app` fixes are compiled by CI and reviewed by reading only.
 - Lanes: none.
 
 ## What shipped this session
-No PR, deploy or archive. On the branch, the behaviour a reader of the diff might not expect:
+One pull request (the bugfix pass). The behaviour in it that a reader of the diff might not expect:
 - Media item ids are now `<bookId>#<playlist key>#<track>` (`PlaybackIds` in PlaybackService.kt). The key is a hash of the track URIs, so audio loaded before "Change audio folder" is recognised as stale.
 - Loading a playlist that isn't the one in the player pauses first. Opening book B while book A plays no longer starts B playing by itself.
 - `Whisper.transcribe`/`close` and `ModelStore.download` are synchronized. A second downloader blocks, with no progress callbacks, until the first finishes.
@@ -45,7 +46,6 @@ No PR, deploy or archive. On the branch, the behaviour a reader of the diff migh
 - Rejected: file-mtime staleness, because a fresh clone stamps every file with the clone time.
 
 ## Waiting on the user
-- Whether to open a pull request from `ccr-f580b86f-eb39lw` to `main`. None was opened because none was asked for.
 - The two laptop steps under Next.
 
 ## Gotchas learned this session (not in the repo)
