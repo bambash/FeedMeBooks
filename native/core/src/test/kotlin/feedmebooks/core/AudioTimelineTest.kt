@@ -49,6 +49,18 @@ class AudioTimelineTest {
     }
 
     @Test
+    fun `files whose duration is unknown don't break locating a position`() {
+        // The platform reports no duration for some files (raw AAC streams, for one), which the app stores as 0.
+        val unknown = AudioTimeline(listOf(0, 0, 0))
+        assertEquals(0, unknown.totalMs)
+        assertEquals(TrackPosition(0, 0), unknown.locate(0))
+        assertEquals(TrackPosition(0, 0), unknown.locate(90_000))
+        assertEquals(emptyList(), unknown.slices(0, 20_000))
+        // A known length followed by unknown ones still clamps to the end of the last real file.
+        assertEquals(TrackPosition(0, 1_000), AudioTimeline(listOf(1_000, 0)).locate(5_000))
+    }
+
+    @Test
     fun `natural order sorts numbered files the way people expect`() {
         val names = listOf("Part 10.mp4", "part 2.mp4", "Part 1.mp4", "Part 02b.mp4", "Intro.mp4", "Part 001.mp4")
         assertEquals(
@@ -59,5 +71,41 @@ class AudioTimelineTest {
             listOf("Book - 01 - Opening.mp4", "Book - 02 - Arrival.mp4", "Book - 11 - End.mp4"),
             listOf("Book - 11 - End.mp4", "Book - 01 - Opening.mp4", "Book - 02 - Arrival.mp4").sortedWith(NaturalOrder),
         )
+    }
+
+    @Test
+    fun `natural order reads numbers in any script's digits`() {
+        // Full-width and Arabic-Indic digits, at the start of the name and inside it.
+        assertEquals(
+            listOf("１ はじめに.mp3", "２ 旅.mp3", "１０ 終わり.mp3"),
+            listOf("１０ 終わり.mp3", "２ 旅.mp3", "１ はじめに.mp3").sortedWith(NaturalOrder),
+        )
+        assertEquals(
+            listOf("الفصل ٢.mp3", "الفصل ١٠.mp3"),
+            listOf("الفصل ١٠.mp3", "الفصل ٢.mp3").sortedWith(NaturalOrder),
+        )
+        assertEquals(
+            listOf("١ - المقدمة.mp3", "٢ - أ.mp3"),
+            listOf("٢ - أ.mp3", "١ - المقدمة.mp3").sortedWith(NaturalOrder),
+        )
+    }
+
+    @Test
+    fun `natural order is a consistent ordering`() {
+        // Mixed scripts used to compare in a cycle (a < b < c < a), which sorting may reject outright.
+        val rng = kotlin.random.Random(3)
+        val alphabet = "aB01 2.-9٣１"
+        val names = List(200) { String(CharArray(rng.nextInt(0, 7)) { alphabet[rng.nextInt(alphabet.length)] }) }
+        for (a in names) for (b in names) {
+            assertEquals(Integer.signum(NaturalOrder.compare(a, b)), -Integer.signum(NaturalOrder.compare(b, a)), "'$a' against '$b'")
+        }
+        repeat(200_000) {
+            val a = names.random(rng)
+            val b = names.random(rng)
+            val c = names.random(rng)
+            if (NaturalOrder.compare(a, b) < 0 && NaturalOrder.compare(b, c) < 0) {
+                kotlin.test.assertTrue(NaturalOrder.compare(a, c) < 0, "'$a' < '$b' < '$c' but not '$a' < '$c'")
+            }
+        }
     }
 }

@@ -28,6 +28,9 @@ object OpenBooks {
     suspend fun open(context: Context, record: BookRecord): OpenBook {
         current?.takeIf { it.bookId == record.id }?.let { return it }
         current?.let {
+            // Forget it first: if opening the next book fails below, a closed publication must
+            // not be handed out when this one is opened again.
+            current = null
             it.text.cancel()
             it.publication.close()
         }

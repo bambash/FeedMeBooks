@@ -47,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +75,7 @@ import feedmebooks.app.ui.AppTheme
 import feedmebooks.app.ui.ReaderSettingsSheet
 import feedmebooks.app.whisper.ModelStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.readium.r2.shared.publication.services.cover
@@ -98,8 +100,14 @@ private fun LibraryScreen() {
     var busy by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var settings by remember { mutableStateOf(false) }
-    /** Book waiting for its audio folder (right after import, or from the card menu). */
-    var audioFor by remember { mutableStateOf<String?>(null) }
+    /**
+     * Book waiting for its audio folder (right after import, or from the card menu). Saved, because
+     * the screen can be recreated while the folder picker is in front (a rotation is enough), and
+     * the picked folder would otherwise come back with no book to go to.
+     */
+    var audioFor by rememberSaveable { mutableStateOf<String?>(null) }
+    /** A book is being opened. A second tap meanwhile would open a second reader, or close the book under the first. */
+    var opening by remember { mutableStateOf(false) }
 
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val id = audioFor ?: return@rememberLauncherForActivityResult
@@ -165,12 +173,18 @@ private fun LibraryScreen() {
                     BookCard(
                         book = book,
                         onOpen = {
-                            scope.launch {
-                                busy = "Opening ${book.title}…"
-                                runCatching { OpenBooks.open(context, book) }
-                                    .onSuccess { context.startActivity(BookActivity.intent(context, book.id)) }
-                                    .onFailure { error = "Couldn't open the book: ${it.message}" }
-                                busy = null
+                            if (!opening) {
+                                opening = true
+                                scope.launch {
+                                    busy = "Opening ${book.title}…"
+                                    val opened = runCatching { OpenBooks.open(context, book) }
+                                        .onSuccess { context.startActivity(BookActivity.intent(context, book.id)) }
+                                        .onFailure { error = "Couldn't open the book: ${it.message}" }
+                                    busy = null
+                                    // Taps still land here until the reader has covered this screen.
+                                    if (opened.isSuccess) delay(OPEN_SETTLE_MS)
+                                    opening = false
+                                }
                             }
                         },
                         onSetAudio = {
@@ -264,9 +278,21 @@ private fun Progress(label: String, fraction: Float, color: Color) {
 private fun loadCover(id: String): Bitmap? =
     BookStore.coverFile(id).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }
 
-/** Copies the EPUB into app storage, reads its title, author and cover, and creates the record. */
+/** Adds the picked EPUB to the library and returns the new book's id. */
 private suspend fun importEpub(context: Context, uri: Uri): String {
     val id = BookStore.newId()
+    try {
+        copyEpub(context, uri, id)
+    } catch (e: Throwable) {
+        // Not a readable EPUB after all: don't leave its copy behind in storage that nothing lists.
+        BookStore.delete(id)
+        throw e
+    }
+    return id
+}
+
+/** Copies the EPUB into app storage, reads its title, author and cover, and creates the record. */
+private suspend fun copyEpub(context: Context, uri: Uri, id: String) {
     val file = BookStore.epubFile(id)
     file.parentFile?.mkdirs()
     context.contentResolver.openInputStream(uri)!!.use { input -> file.outputStream().use { input.copyTo(it) } }
@@ -287,7 +313,6 @@ private suspend fun importEpub(context: Context, uri: Uri): String {
     } finally {
         publication.close()
     }
-    return id
 }
 
 /** Keeps read access to the folder across restarts and records its files, in natural order, with durations. */
@@ -318,3 +343,5 @@ private suspend fun ensureSpeechModel(context: Context, onStatus: (String?) -> U
 }
 
 private const val COVER_MAX_PX = 600f
+/** How long after starting the reader the library keeps ignoring taps on books. */
+private const val OPEN_SETTLE_MS = 1_000L

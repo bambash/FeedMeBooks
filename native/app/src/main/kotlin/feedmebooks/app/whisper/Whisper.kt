@@ -22,13 +22,18 @@ enum class WhisperModel(val fileName: String, val label: String, val approxMb: I
     BASE_EN("ggml-base.en.bin", "base.en", 142),
 }
 
-/** A loaded model. Not thread-safe: run one transcription at a time. */
+/**
+ * A loaded model. A whisper.cpp context can't run two transcriptions at once, and the app shares
+ * one instance between screens, so calls are serialized here: a reader recreated mid-probe (a
+ * rotation) or the Lab switching models waits for the running transcription instead of racing it.
+ */
 class Whisper private constructor(private var handle: Long) : Closeable {
 
     /**
      * Transcribes 16 kHz mono [samples]. Word times are shifted by [offsetMs] so they land
      * on the caller's timeline (e.g. the global audiobook timeline).
      */
+    @Synchronized
     fun transcribe(samples: FloatArray, offsetMs: Long, threads: Int): List<TranscriptWord> {
         check(handle != 0L) { "closed" }
         val raw = WhisperNative.transcribe(handle, samples, threads) ?: error("whisper_full failed")
@@ -58,6 +63,7 @@ class Whisper private constructor(private var handle: Long) : Closeable {
         return words
     }
 
+    @Synchronized
     override fun close() {
         if (handle != 0L) WhisperNative.free(handle)
         handle = 0
@@ -74,18 +80,31 @@ class Whisper private constructor(private var handle: Long) : Closeable {
 
 object ModelStore {
     private const val BASE_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/"
+    private const val CONNECT_TIMEOUT_MS = 20_000
+    /** Longest silence from the server before the download gives up, so a stalled connection ends in an error. */
+    private const val READ_TIMEOUT_MS = 30_000
 
     fun file(context: Context, model: WhisperModel) = File(context.filesDir, "models/${model.fileName}")
 
     fun isDownloaded(context: Context, model: WhisperModel) = file(context, model).exists()
 
-    /** Blocking download with progress in 0–1. Writes to a temp file first so a partial download never counts. */
+    /**
+     * Blocking download with progress in 0–1. Writes to a temp file first so a partial download never counts.
+     *
+     * One download at a time: the library fetches the model in the background after an audiobook
+     * is added, and a handoff in the reader asks for it too if it isn't there yet. The second
+     * caller waits for the first and returns its file, instead of both writing the same temp file.
+     */
+    @Synchronized
     fun download(context: Context, model: WhisperModel, onProgress: (Float) -> Unit): File {
         val target = file(context, model)
+        if (target.exists()) return target
         target.parentFile?.mkdirs()
         val part = File(target.path + ".part")
         val connection = URL(BASE_URL + model.fileName).openConnection() as HttpURLConnection
         connection.instanceFollowRedirects = true
+        connection.connectTimeout = CONNECT_TIMEOUT_MS
+        connection.readTimeout = READ_TIMEOUT_MS
         try {
             connection.connect()
             check(connection.responseCode == 200) { "HTTP ${connection.responseCode}" }

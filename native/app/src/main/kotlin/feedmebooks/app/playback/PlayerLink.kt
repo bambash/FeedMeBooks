@@ -19,7 +19,13 @@ import kotlinx.coroutines.guava.await
  * The UI's handle on [PlaybackService]: loads a book's files as one playlist and speaks in
  * global audiobook time, so callers never deal with individual files.
  */
-class PlayerLink private constructor(val controller: MediaController, private val bookId: String, tracks: List<Long>) {
+class PlayerLink private constructor(
+    val controller: MediaController,
+    private val bookId: String,
+    /** The book's files as [PlaybackIds.playlistOf] names them. */
+    private val playlist: String,
+    tracks: List<Long>,
+) {
     val timeline = AudioTimeline(tracks)
 
     val isPlaying: Boolean get() = controller.isPlaying
@@ -49,7 +55,11 @@ class PlayerLink private constructor(val controller: MediaController, private va
         controller.sendCustomCommand(SessionCommand(PlaybackService.COMMAND_SLEEP, Bundle.EMPTY), args)
     }
 
-    private fun isThisBook() = PlaybackIds.parse(controller.currentMediaItem?.mediaId)?.first == bookId
+    /** The player holds this book, with the audio files it has now. */
+    private fun isThisBook(): Boolean {
+        val id = PlaybackIds.parse(controller.currentMediaItem?.mediaId) ?: return false
+        return id.bookId == bookId && id.playlist == playlist
+    }
 
     fun release() = controller.release()
 
@@ -58,15 +68,18 @@ class PlayerLink private constructor(val controller: MediaController, private va
         suspend fun connect(context: Context, book: BookRecord): PlayerLink {
             val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
             val controller = MediaController.Builder(context, token).buildAsync().await()
-            val link = PlayerLink(controller, book.id, book.tracks.map { it.durationMs })
-            val loaded = PlaybackIds.parse(controller.currentMediaItem?.mediaId)?.first == book.id &&
-                controller.mediaItemCount == book.tracks.size
+            val link = PlayerLink(controller, book.id, PlaybackIds.playlistOf(book), book.tracks.map { it.durationMs })
+            val loaded = link.isThisBook() && controller.mediaItemCount == book.tracks.size
             if (!loaded) {
+                // Something else is loaded (another book, or this one's previous audio folder). If it
+                // is playing, stop it before replacing it: the service then saves its exact position
+                // while it is still the current item, and this book doesn't start playing by itself.
+                controller.pause()
                 val cover = BookStore.coverFile(book.id).takeIf { it.exists() }?.let { Uri.fromFile(it) }
                 val items = book.tracks.mapIndexed { i, t ->
                     MediaItem.Builder()
                         .setUri(t.uri)
-                        .setMediaId(PlaybackIds.of(book.id, i))
+                        .setMediaId(PlaybackIds.of(book, i))
                         .setMediaMetadata(
                             MediaMetadata.Builder()
                                 .setTitle(book.title)

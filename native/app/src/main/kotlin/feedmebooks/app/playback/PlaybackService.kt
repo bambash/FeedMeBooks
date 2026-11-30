@@ -16,6 +16,7 @@ import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import feedmebooks.app.R
+import feedmebooks.app.library.BookRecord
 import feedmebooks.app.library.BookStore
 import feedmebooks.app.library.LibraryActivity
 import kotlinx.coroutines.CoroutineScope
@@ -32,8 +33,8 @@ import kotlinx.coroutines.launch
  * so it survives the UI being closed, and runs the sleep timer, so it fires even when the
  * reader screen is gone.
  *
- * Media item ids are "<bookId>#<trackIndex>", which is all the service needs to know
- * which book is playing.
+ * Media item ids ([PlaybackIds]) say which book is playing and with which set of files, which
+ * is all the service needs to know.
  */
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
@@ -152,11 +153,14 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun savePosition(player: Player) {
-        val (bookId, track) = PlaybackIds.parse(player.currentMediaItem?.mediaId) ?: return
+        val id = PlaybackIds.parse(player.currentMediaItem?.mediaId) ?: return
         val position = player.currentPosition
         val playing = player.isPlaying
-        BookStore.update(bookId) { book ->
-            val global = book.tracks.take(track).sumOf { it.durationMs } + position
+        BookStore.update(id.bookId) { book ->
+            // The book's audio folder was changed while these files were still loaded: a position
+            // in them means nothing on the new timeline.
+            if (PlaybackIds.playlistOf(book) != id.playlist) return@update book
+            val global = book.tracks.take(id.track).sumOf { it.durationMs } + position
             book.copy(audioMs = global, listenedAt = if (playing || global != book.audioMs) System.currentTimeMillis() else book.listenedAt)
         }
     }
@@ -174,13 +178,21 @@ class PlaybackService : MediaSessionService() {
     }
 }
 
+/**
+ * Media item ids: "<bookId>#<playlist>#<trackIndex>". The playlist part changes when the book's
+ * audio files do, so files loaded before "Change audio folder" aren't mistaken for the new ones.
+ */
 object PlaybackIds {
-    fun of(bookId: String, track: Int) = "$bookId#$track"
+    data class Id(val bookId: String, val playlist: String, val track: Int)
 
-    fun parse(mediaId: String?): Pair<String, Int>? {
-        val id = mediaId ?: return null
-        val hash = id.lastIndexOf('#')
-        if (hash < 0) return null
-        return id.substring(0, hash) to (id.substring(hash + 1).toIntOrNull() ?: return null)
+    fun of(book: BookRecord, track: Int) = "${book.id}#${playlistOf(book)}#$track"
+
+    /** Identifies the book's current set of audio files, in order. */
+    fun playlistOf(book: BookRecord): String = book.tracks.joinToString("\n") { it.uri }.hashCode().toString(16)
+
+    fun parse(mediaId: String?): Id? {
+        val parts = mediaId?.split('#') ?: return null
+        if (parts.size != 3) return null
+        return Id(parts[0], parts[1], parts[2].toIntOrNull() ?: return null)
     }
 }

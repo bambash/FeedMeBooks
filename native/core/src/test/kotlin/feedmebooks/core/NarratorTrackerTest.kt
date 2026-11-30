@@ -91,4 +91,26 @@ class NarratorTrackerTest {
         assertFalse(tracker.needsProbe(61_000))
         assertEquals(paragraph.charStart + 20, tracker.estimate(61_000))
     }
+
+    @Test
+    fun `seeking away from a failed probe lifts the hold`() {
+        val config = TrackerConfig(retryIntervalMs = 8_000, rewindToleranceMs = 1_000)
+        // Rewinding ten minutes: the audio there has nothing to do with the stretch that failed.
+        val rewound = NarratorTracker(config)
+        rewound.failed(600_000)
+        assertFalse(rewound.needsProbe(599_500), "a small step back is still the same stretch")
+        assertTrue(rewound.needsProbe(100_000))
+        assertTrue(rewound.needsProbe(100_500), "the hold stays lifted")
+
+        // Skipping ahead lifts it too, and an older fix is then re-probed as after any rewind.
+        val paragraph = book.paragraphs[3]
+        val withFix = NarratorTracker(config)
+        withFix.fixed(TextTarget(paragraph.charStart, paragraph, confident = true, sim.freshAnchors(), audioMs = 600_000, charsPerMs = 0.02))
+        withFix.failed(640_000)
+        assertFalse(withFix.needsProbe(641_000))
+        assertTrue(withFix.needsProbe(100_000))
+        withFix.failed(100_000)
+        assertFalse(withFix.needsProbe(104_000))
+        assertTrue(withFix.needsProbe(900_000))
+    }
 }
