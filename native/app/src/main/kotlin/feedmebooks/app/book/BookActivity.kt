@@ -84,6 +84,7 @@ import org.readium.r2.navigator.input.InputListener
 import org.readium.r2.navigator.input.TapEvent
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Locator
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -186,6 +187,11 @@ class BookActivity : AppCompatActivity() {
             supportFragmentManager.commitNow {
                 add(R.id.navigator_container, EpubNavigatorFragment::class.java, Bundle(), NAVIGATOR_TAG)
             }
+        } else {
+            // A restored navigator keeps the preferences it had before the activity was recreated
+            // and ignores the ones given to the factory above. When the recreation was the system
+            // switching between light and dark, the page would stay in the old theme.
+            navigator.submitPreferences(prefs.epubPreferences(isSystemDark()))
         }
 
         programmaticUntil = System.currentTimeMillis() + INITIAL_LAYOUT_MS
@@ -262,7 +268,7 @@ class BookActivity : AppCompatActivity() {
     /** Every half second while on screen: the player's state, and the narrator's position if following. */
     private suspend fun poll() {
         val scrolled = navigator.settings.value.scroll
-        atChapterEnd = scrolled && !autoScrolling &&
+        atChapterEnd = scrolled && !autoScrolling && hasNextChapter() &&
             PageScroller(navigator).atEdge().let { it == PageScroller.Edge.BOTTOM || it == PageScroller.Edge.BOTH }
         val player = link ?: return
         val position = player.position()
@@ -342,6 +348,9 @@ class BookActivity : AppCompatActivity() {
         val href = navigator.currentLocator.value.href.toString().substringBefore('#')
         return opened.publication.readingOrder.indexOfFirst { it.href.toString().substringBefore('#') == href }
     }
+
+    /** False in the last resource of the reading order, where there is no next chapter to offer. */
+    private fun hasNextChapter(): Boolean = resourceIndex() in 0 until opened.publication.readingOrder.lastIndex
 
     /** Opens the start of the next resource in the reading order; false at the end of the book. */
     private fun nextChapter(): Boolean {
@@ -664,11 +673,13 @@ class BookActivity : AppCompatActivity() {
                 // Transport in the middle of the bar; speed on the left and the menu on the right balance it.
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        // Formatted without the locale: with a decimal comma, "1,00" would trim to "1,".
+                        val label = "%.2f".format(Locale.ROOT, speed).trimEnd('0').trimEnd('.')
                         TextButton(onClick = {
                             val next = SPEEDS.firstOrNull { it > speed + 0.01f } ?: SPEEDS.first()
                             player.speed = next
                             speed = next
-                        }) { Text("${"%.2f".format(speed).trimEnd('0').trimEnd('.')}×") }
+                        }) { Text("$label×") }
                     }
                     IconButton(onClick = { player.seekTo(maxOf(0, player.position() - 30_000)) }) {
                         Icon(painterResource(R.drawable.ic_replay_30), contentDescription = "Back 30 seconds")
